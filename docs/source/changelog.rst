@@ -15,6 +15,10 @@ Fixed
   broker, so a socket timeout while fetching, acking or nacking is reported
   as a closed connection instead of an unexpected error.
   (`#894`_, `#895`_, `@HardMax71`_, `@LincolnPuzey`_)
+* Report ``redis.ConnectionError`` and ``redis.TimeoutError`` raised while
+  requeueing messages in the Redis broker as a closed connection.  Previously
+  ``Worker.stop`` raised them when Redis was unreachable at shutdown, skipping
+  the consumer cleanup and the ``worker_shutdown`` event.
 
 .. _#894: https://github.com/Bogdanp/dramatiq/issues/894
 .. _#895: https://github.com/Bogdanp/dramatiq/pull/895
