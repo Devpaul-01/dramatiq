@@ -359,6 +359,51 @@ def test_redis_consumer_treats_socket_timeouts_as_connection_loss(redis_broker):
         consumer.nack(message)
 
 
+@pytest.mark.parametrize(
+    "exception",
+    [redis.ConnectionError("Connection refused"), redis.TimeoutError("Timeout reading from socket")],
+)
+def test_redis_consumer_requeue_treats_socket_errors_as_connection_loss(exception):
+    # Given that I have a Redis broker that never connects
+    broker = RedisBroker(url="redis://127.0.0.1:1/0")
+    consumer = broker.consume("default", prefetch=1, timeout=100)
+    message = Message(queue_name="default", actor_name="do_work", args=(), kwargs={}, options={"redis_message_id": "x"})
+
+    # When requeueing fails with a connection or a socket timeout error
+    with mock.patch.object(broker, "do_requeue", side_effect=exception):
+        # I expect the consumer to report a closed connection either way
+        with pytest.raises(ConnectionClosed):
+            consumer.requeue([message])
+
+
+def test_redis_worker_shutdown_completes_when_requeueing_loses_the_connection(redis_broker):
+    # Given that I have a middleware that records worker shutdowns
+    shutdowns = []
+
+    class ShutdownSpy(dramatiq.Middleware):
+        def after_worker_shutdown(self, broker, worker):
+            shutdowns.append(worker)
+
+    redis_broker.add_middleware(ShutdownSpy())
+
+    # And an actor that takes its time
+    @dramatiq.actor
+    def do_work():
+        time.sleep(1)
+
+    # If I send it two messages, so that one is left over at shutdown
+    do_work.send()
+    do_work.send()
+
+    # And Redis becomes unreachable while the worker requeues its leftovers
+    with mock.patch.object(redis_broker, "do_requeue", side_effect=redis.ConnectionError("Connection refused")):
+        with worker(redis_broker, worker_threads=1):
+            time.sleep(0.25)
+
+    # I expect stopping the worker not to raise and the shutdown to complete
+    assert len(shutdowns) == 1
+
+
 def test_redis_consumer_ack_can_retry_on_connection_error(redis_broker, redis_worker):
     # Given that I have an actor
     @dramatiq.actor
